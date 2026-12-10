@@ -1020,18 +1020,20 @@ public readonly record struct HotkeyOptions(
 flowchart TD
     A[Config entry uses UIKeybind AllowController=true] --> B[JmcInputActionRegistry.RegisterConfigEntry]
     B --> C[Hotkey handler binds hotkeyKey and entryKey/sourceMember]
-    C --> D[ActionsChanged]
-    D --> E[SteamInputManifestInstaller / Patches]
-    E --> F[Read original Steam Input manifest]
-    F --> G[SteamInputManifestMerger merges JML actions]
-    G --> H[Generate/install merged manifest]
-    H --> I[SteamInputBackend initializes action handles]
-    I --> J[Poll digital action each frame]
-    J --> K[Convert to JmcKeyBinding controller press/release]
-    K --> L[JmcHotkeyManager.HandleInput]
+    C --> D[All local and Workshop MODs finish initialization]
+    D --> E[Merge actions into copies of the game manifest and layouts]
+    E --> F[Pass the completed manifest to Steam]
+    F --> G[SteamInputBackend resolves action handles]
+    G --> H[Poll action state and call JmcHotkeyManager.HandleInputAction]
 ```
 
-Most Steam Input-related types are internal. The public API is exposed indirectly mainly through `UIKeybind(allowController: true)`, `JmcKeyBinding.Controller`, and `UIHotkey.AllowController`. Child MODs should not depend directly on the internal installer/merger.
+Action IDs derive from the MOD ID and configuration storage key. Keeping both identifiers stable preserves existing bindings for the action. JML generates the manifest and layouts in its own user cache and reads the source layouts without modifying them. It retries missing action handles while Steam loads the layout.
+
+Starting with JML 1.10.2, each library can register and poll its own actions. JML observes Steamworks.NET manifest submissions in the current game process. For manifests that only append entries to `actions/Controls/Button` and localization, JML includes those entries under their original IDs in its generated manifest and layout copies. Missing relative layout files can be read from the game directory when the layout references match the originals.
+
+JML passes an external submission through when it changes existing actions or physical bindings, or contains conflicting values. JML suspends its Steam actions if Steam accepts the replacement. A rejected submission leaves the last accepted state intact. This applies to managed submissions observed after JML loads.
+
+Child MODs use controller actions through `UIKeybind(allowController: true)`, `JmcKeyBinding.Controller`, and `UIHotkey.AllowController`.
 
 ---
 

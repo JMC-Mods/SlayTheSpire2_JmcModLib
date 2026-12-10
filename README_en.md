@@ -66,7 +66,7 @@ The core of this Mod comes from my [JmcModLib](https://github.com/JMC2002/JmcMod
 ![](./pic/配置2.png)
 - Automatically scans and builds localized configuration items from a `setting_ui.json` file.
 ![](./pic/配置3.png)
-- After a key binding is marked as controller-compatible, a Steam Input event is registered automatically. A restart is required the first time. The related localization text follows the same rules as configuration items.
+- JML registers controller-enabled hotkeys with Steam Input at startup. Players can bind them in their Steam controller layout. Each action uses the localized name of its configuration entry.
 ![](./pic/Steam输入2.png)
 ![](./pic/Steam输入3.png)
 - Provides several game-native prefabs.

@@ -1487,17 +1487,61 @@
         </member>
         <member name="T:JmcModLib.Input.JmcSteamInputManifestInstaller">
             <summary>
-            在游戏初始化 Steam Input 前生成并安装 JML 合并版 Steam Input manifest。
+            子 MOD 注册完成后，生成并安装包含其手柄动作的 Steam Input 清单。
             </summary>
+        </member>
+        <member name="T:JmcModLib.Input.SteamInputManifestDelta">
+            <summary>从其他 Steam Input 清单提取的新增数字动作与各语言文本。</summary>
+        </member>
+        <member name="M:JmcModLib.Input.SteamInputManifestDelta.#ctor(System.Collections.Generic.IReadOnlyDictionary{System.String,System.String},System.Collections.Generic.IReadOnlyDictionary{System.String,System.Collections.Generic.IReadOnlyDictionary{System.String,System.String}})">
+            <summary>从其他 Steam Input 清单提取的新增数字动作与各语言文本。</summary>
         </member>
         <member name="T:JmcModLib.Input.SteamInputManifestMerger">
             <summary>
-            针对 Steam Input VDF 的轻量合并器，读取游戏原始 IGA 并输出可被运行时覆盖 API 接受的 Action Manifest。
+            在原始 Steam Input VDF 的对应块中补充动作和本地化，保留布局顺序、绑定及其他元数据。
+            </summary>
+        </member>
+        <member name="M:JmcModLib.Input.SteamInputManifestMerger.VdfTokenRegex">
+            <remarks>
+            Pattern:<br/>
+            <code>\\G(?:\\A\\uFEFF|\\s+|//[^\\r\\n]*|(?&lt;token&gt;"(?:\\\\.|[^"\\\\])*"|[{}]|[^\\s"{}]+))</code><br/>
+            Options:<br/>
+            <code>RegexOptions.CultureInvariant</code><br/>
+            Explanation:<br/>
+            <code>
+            ○ Match if at the start position.<br/>
+            ○ Match with 4 alternative expressions, atomically.<br/>
+                ○ Match a sequence of expressions.<br/>
+                    ○ Match if at the beginning of the string.<br/>
+                    ○ Match '﻿'.<br/>
+                ○ Match a whitespace character atomically at least once.<br/>
+                ○ Match a sequence of expressions.<br/>
+                    ○ Match the string "//".<br/>
+                    ○ Match a character in the set [^\n\r] atomically any number of times.<br/>
+                ○ "token" capture group.<br/>
+                    ○ Match with 3 alternative expressions, atomically.<br/>
+                        ○ Match a sequence of expressions.<br/>
+                            ○ Match '"'.<br/>
+                            ○ Loop greedily any number of times.<br/>
+                                ○ Match with 2 alternative expressions.<br/>
+                                    ○ Match a sequence of expressions.<br/>
+                                        ○ Match '\\'.<br/>
+                                        ○ Match any character other than '\n'.<br/>
+                                    ○ Match a character in the set [^"\\].<br/>
+                            ○ Match '"'.<br/>
+                        ○ Match a character in the set [{}].<br/>
+                        ○ Match a character in the set [^"{}\s] atomically at least once.<br/>
+            </code>
+            </remarks>
+        </member>
+        <member name="T:JmcModLib.Input.SteamInputManifestSubmissions">
+            <summary>
+            观察游戏内托管 Steam Input 清单提交。只合并可证明是追加的动作，提交结果以 Steam 为准。
             </summary>
         </member>
         <member name="T:JmcModLib.Input.SteamInputPatches">
             <summary>
-            Steam Input 初始化补丁：在游戏调用 SteamInput.Init 前准备 manifest，并补全缺失的原生手柄映射。
+            所有本地和工坊 MOD 加载完成后，将已注册的手柄动作一次性交给 Steam。
             </summary>
         </member>
         <member name="T:JmcModLib.Multiplayer.OptionalNetworkFeatureApplyState">
@@ -3884,6 +3928,56 @@
             <param name="message">可选日志正文；为空时使用默认 Fatal 文本。</param>
             <param name="assembly">日志归属程序集；留空时自动解析调用方程序集。</param>
             <exception cref="T:System.Exception">当当前程序集配置启用 ThrowOnFatal 时重新抛出 <paramref name="exception"/>。</exception>
+        </member>
+        <member name="T:System.Text.RegularExpressions.Generated.VdfTokenRegex_0">
+            <summary>Custom <see cref="T:System.Text.RegularExpressions.Regex"/>-derived type for the VdfTokenRegex method.</summary>
+        </member>
+        <member name="F:System.Text.RegularExpressions.Generated.VdfTokenRegex_0.Instance">
+            <summary>Cached, thread-safe singleton instance.</summary>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.VdfTokenRegex_0.#ctor">
+            <summary>Initializes the instance.</summary>
+        </member>
+        <member name="T:System.Text.RegularExpressions.Generated.VdfTokenRegex_0.RunnerFactory">
+            <summary>Provides a factory for creating <see cref="T:System.Text.RegularExpressions.RegexRunner"/> instances to be used by methods on <see cref="T:System.Text.RegularExpressions.Regex"/>.</summary>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.VdfTokenRegex_0.RunnerFactory.CreateInstance">
+            <summary>Creates an instance of a <see cref="T:System.Text.RegularExpressions.RegexRunner"/> used by methods on <see cref="T:System.Text.RegularExpressions.Regex"/>.</summary>
+        </member>
+        <member name="T:System.Text.RegularExpressions.Generated.VdfTokenRegex_0.RunnerFactory.Runner">
+            <summary>Provides the runner that contains the custom logic implementing the specified regular expression.</summary>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.VdfTokenRegex_0.RunnerFactory.Runner.Scan(System.ReadOnlySpan{System.Char})">
+            <summary>Scan the <paramref name="inputSpan"/> starting from base.runtextstart for the next match.</summary>
+            <param name="inputSpan">The text being scanned by the regular expression.</param>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.VdfTokenRegex_0.RunnerFactory.Runner.TryFindNextPossibleStartingPosition(System.ReadOnlySpan{System.Char})">
+            <summary>Search <paramref name="inputSpan"/> starting from base.runtextpos for the next location a match could possibly start.</summary>
+            <param name="inputSpan">The text being scanned by the regular expression.</param>
+            <returns>true if a possible match was found; false if no more matches are possible.</returns>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.VdfTokenRegex_0.RunnerFactory.Runner.TryMatchAtCurrentPosition(System.ReadOnlySpan{System.Char})">
+            <summary>Determine whether <paramref name="inputSpan"/> at base.runtextpos is a match for the regular expression.</summary>
+            <param name="inputSpan">The text being scanned by the regular expression.</param>
+            <returns>true if the regular expression matches at the current position; otherwise, false.</returns>
+        </member>
+        <member name="T:System.Text.RegularExpressions.Generated.Utilities">
+            <summary>Helper methods used by generated <see cref="T:System.Text.RegularExpressions.Regex"/>-derived implementations.</summary>
+        </member>
+        <member name="F:System.Text.RegularExpressions.Generated.Utilities.s_defaultTimeout">
+            <summary>Default timeout value set in <see cref="T:System.AppContext"/>, or <see cref="F:System.Text.RegularExpressions.Regex.InfiniteMatchTimeout"/> if none was set.</summary>
+        </member>
+        <member name="F:System.Text.RegularExpressions.Generated.Utilities.s_hasTimeout">
+            <summary>Whether <see cref="F:System.Text.RegularExpressions.Generated.Utilities.s_defaultTimeout"/> is non-infinite.</summary>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.Utilities.StackPop(System.Int32[],System.Int32@,System.Int32@,System.Int32@)">
+            <summary>Pops 2 values from the backtracking stack.</summary>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.Utilities.StackPush(System.Int32[]@,System.Int32@,System.Int32,System.Int32)">
+            <summary>Pushes 2 values onto the backtracking stack.</summary>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.Utilities.StackPush(System.Int32[]@,System.Int32@,System.Int32,System.Int32,System.Int32)">
+            <summary>Pushes 3 values onto the backtracking stack.</summary>
         </member>
     </members>
 </doc>

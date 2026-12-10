@@ -10,10 +10,14 @@ namespace JmcModLib.Input;
 internal sealed class SteamInputBackend : IJmcInputBackend
 {
     private const int MaxControllers = 16;
+    private const int HandleRetryIntervalMs = 1000;
 
     private readonly Dictionary<string, InputDigitalActionHandle_t> actionHandles = new(StringComparer.Ordinal);
     private readonly HashSet<string> pressedActions = new(StringComparer.Ordinal);
-    private bool handleCacheDirty = true;
+    private int registryVersion;
+    private int cachedRegistryVersion = -1;
+    private int manifestRevision;
+    private long nextHandleRetryAt;
     private bool unavailableLogged;
     private bool waitingControllerLogged;
 
@@ -35,6 +39,16 @@ internal sealed class SteamInputBackend : IJmcInputBackend
             return;
         }
 
+        int activeRevision = SteamInputManifestSubmissions.Revision;
+        if (manifestRevision != activeRevision)
+        {
+            // 新清单可能为原有动作分配不同句柄。
+            actionHandles.Clear();
+            cachedRegistryVersion = -1;
+            manifestRevision = activeRevision;
+        }
+
+        int currentVersion = Volatile.Read(ref registryVersion);
         IReadOnlyList<JmcInputActionDescriptor> actions = JmcInputActionRegistry.GetActions();
         if (actions.Count == 0)
         {
@@ -52,7 +66,7 @@ internal sealed class SteamInputBackend : IJmcInputBackend
             }
 
             waitingControllerLogged = false;
-            EnsureActionHandles(actions);
+            EnsureActionHandles(actions, currentVersion);
             foreach (JmcInputActionDescriptor action in actions)
             {
                 if (!actionHandles.TryGetValue(action.ActionId, out InputDigitalActionHandle_t actionHandle)
@@ -100,43 +114,71 @@ internal sealed class SteamInputBackend : IJmcInputBackend
         JmcInputActionRegistry.ActionsChanged -= OnActionsChanged;
         actionHandles.Clear();
         pressedActions.Clear();
+        cachedRegistryVersion = -1;
+        waitingControllerLogged = false;
+        unavailableLogged = false;
     }
 
-    private void EnsureActionHandles(IReadOnlyList<JmcInputActionDescriptor> actions)
+    private void EnsureActionHandles(IReadOnlyList<JmcInputActionDescriptor> actions, int currentVersion)
     {
-        if (!handleCacheDirty)
+        bool registryChanged = currentVersion != cachedRegistryVersion;
+        long now = Environment.TickCount64;
+        if (!registryChanged && now < nextHandleRetryAt)
         {
             return;
         }
 
-        actionHandles.Clear();
-        int cachedCount = 0;
-        int missingCount = 0;
-        foreach (JmcInputActionDescriptor action in actions)
+        if (registryChanged && actionHandles.Count > 0)
         {
-            try
+            var activeIds = actions.Select(static action => action.ActionId).ToHashSet(StringComparer.Ordinal);
+            foreach (string id in actionHandles.Keys.Where(id => !activeIds.Contains(id)).ToArray())
             {
-                InputDigitalActionHandle_t handle = SteamInput.GetDigitalActionHandle(action.ActionId);
-                actionHandles[action.ActionId] = handle;
-                if (handle.Equals(default))
-                {
-                    missingCount++;
-                    ModLogger.Warn($"Steam Input 未返回 JML 动作句柄：{action.ActionId}", action.Assembly);
-                }
-                else
-                {
-                    cachedCount++;
-                }
-            }
-            catch (InvalidOperationException ex)
-            {
-                missingCount++;
-                ModLogger.Warn($"无法获取 JML Steam Input 动作句柄：{action.ActionId}。{ex.Message}", action.Assembly);
+                actionHandles.Remove(id);
+                pressedActions.Remove(id);
             }
         }
 
-        ModLogger.Info($"JML Steam Input 动作句柄缓存完成：成功 {cachedCount}，失败 {missingCount}。");
-        handleCacheDirty = false;
+        int newHandleCount = 0;
+        int missingCount = 0;
+        foreach (JmcInputActionDescriptor action in actions)
+        {
+            bool triedBefore = actionHandles.TryGetValue(action.ActionId, out InputDigitalActionHandle_t handle);
+            if (handle != default)
+            {
+                continue;
+            }
+
+            string? error = null;
+            try
+            {
+                handle = SteamInput.GetDigitalActionHandle(action.ActionId);
+            }
+            catch (InvalidOperationException ex)
+            {
+                error = ex.Message;
+            }
+
+            actionHandles[action.ActionId] = handle;
+            if (handle != default)
+            {
+                newHandleCount++;
+                continue;
+            }
+
+            missingCount++;
+            if (!triedBefore)
+            {
+                ModLogger.Warn($"Steam Input 动作句柄尚未就绪，将稍后重试：{action.ActionId}。{error}", action.Assembly);
+            }
+        }
+
+        if (newHandleCount > 0)
+        {
+            ModLogger.Info($"JML Steam Input 动作句柄已就绪 {actions.Count - missingCount}/{actions.Count}。");
+        }
+        // Steam 可在后续帧完成布局加载，届时只补取尚未就绪的句柄。
+        nextHandleRetryAt = missingCount > 0 ? now + HandleRetryIntervalMs : long.MaxValue;
+        cachedRegistryVersion = currentVersion;
     }
 
     private static bool TryGetController(out InputHandle_t controllerHandle)
@@ -165,7 +207,7 @@ internal sealed class SteamInputBackend : IJmcInputBackend
 
     private void OnActionsChanged()
     {
-        handleCacheDirty = true;
+        Interlocked.Increment(ref registryVersion);
     }
 
     private void LogUnavailableOnce(string message)

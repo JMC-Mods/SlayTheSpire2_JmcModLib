@@ -1,13 +1,13 @@
-using Godot;
+using OS = Godot.OS;
 using MegaCrit.Sts2.Core.ControllerInput;
 using MegaCrit.Sts2.Core.Platform.Steam;
-using Steamworks;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace JmcModLib.Input;
 
 /// <summary>
-/// 在游戏初始化 Steam Input 前生成并安装 JML 合并版 Steam Input manifest。
+/// 子 MOD 注册完成后，生成并安装包含其手柄动作的 Steam Input 清单。
 /// </summary>
 internal static class JmcSteamInputManifestInstaller
 {
@@ -58,13 +58,10 @@ internal static class JmcSteamInputManifestInstaller
         JmcInputActionRegistry.ActionsChanged += OnActionsChanged;
     }
 
-    public static bool IsManifestInstalled { get; private set; }
+    internal static bool IsManifestInstalled => SteamInputManifestSubmissions.JmlActive;
 
-    public static string? GeneratedManifestPath { get; private set; }
-
-    public static void InstallBeforeSteamInputInit()
+    internal static void InstallRegisteredActions()
     {
-        _ = typeof(JmcSteamInputManifestInstaller);
         if (Interlocked.Exchange(ref installAttempted, 1) == 1)
         {
             return;
@@ -76,15 +73,15 @@ internal static class JmcSteamInputManifestInstaller
             return;
         }
 
-        IReadOnlyList<JmcInputActionDescriptor> actions = JmcInputActionRegistry.GetActions();
-        if (actions.Count == 0)
-        {
-            ModLogger.Debug("当前没有可暴露给 Steam Input 的 JML 热键动作，保持游戏原始 manifest。");
-            return;
-        }
-
         try
         {
+            IReadOnlyList<JmcInputActionDescriptor> actions = JmcInputActionRegistry.GetActions();
+            if (actions.Count == 0)
+            {
+                ModLogger.Debug("当前没有可暴露给 Steam Input 的 JML 热键动作，保持游戏原始清单。");
+                return;
+            }
+
             if (!TryFindOriginalManifest(out string originalPath))
             {
                 ModLogger.Warn("未找到游戏原始 Steam Input manifest，跳过 JML Steam Input 接入。");
@@ -93,41 +90,18 @@ internal static class JmcSteamInputManifestInstaller
 
             ModLogger.Debug($"找到游戏原始 Steam Input manifest：{originalPath}");
 
-            string generatedPath = ResolveGeneratedManifestPath();
-            string generatedDirectory = Path.GetDirectoryName(generatedPath)!;
-            Directory.CreateDirectory(generatedDirectory);
-
-            string originalText = File.ReadAllText(originalPath, Encoding.UTF8);
-            IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> localization = BuildLocalization(actions);
-            IReadOnlyList<SteamInputConfigurationEntry> configurations =
-                SteamInputConfigurationProvider.PrepareConfigurations(generatedDirectory, actions, localization);
-            if (!SteamInputManifestMerger.HasConfigurations(originalText) && configurations.Count == 0)
+            string? generatedPath = PrepareManifest(originalPath, actions);
+            if (generatedPath == null)
             {
-                ModLogger.Warn("游戏原始 Steam Input manifest 不包含完整 configurations，且未找到当前 Steam autosave 手柄布局；为避免覆盖原版手柄布局，已跳过 JML Steam Input manifest 安装。JML 手柄专用 Steam 动作将在本次启动中停用。");
                 return;
             }
 
-            string mergedText = SteamInputManifestMerger.Merge(
-                originalText,
-                actions,
-                localization,
-                configurations);
-
-            File.WriteAllText(
-                generatedPath,
-                mergedText.ReplaceLineEndings("\r\n"),
-                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-
-            string steamPath = Path.GetFullPath(generatedPath);
-            if (!SteamInput.SetInputActionManifestFilePath(steamPath))
+            if (!SteamInputManifestSubmissions.InstallJml(generatedPath))
             {
-                ModLogger.Warn($"Steam 拒绝安装 JML Steam Input Action Manifest：{generatedPath}");
                 return;
             }
 
-            GeneratedManifestPath = generatedPath;
-            IsManifestInstalled = true;
-            ModLogger.Info($"JML Steam Input Action Manifest 已生成并安装：{generatedPath}，动作数：{actions.Count}，配置数：{configurations.Count}");
+            ModLogger.Debug($"JML Steam Input 已注册 {actions.Count} 个手柄动作。");
             foreach (JmcInputActionDescriptor action in actions)
             {
                 ModLogger.Debug($"JML Steam Input 动作：{action.ActionId} => {action.Entry.DisplayName}", action.Assembly);
@@ -135,9 +109,107 @@ internal static class JmcSteamInputManifestInstaller
         }
         catch (Exception ex)
         {
-            IsManifestInstalled = false;
             ModLogger.Error("生成或安装 JML Steam Input manifest 失败，保留游戏原始输入配置。", ex);
         }
+    }
+
+    private static string? PrepareManifest(string originalPath, IReadOnlyList<JmcInputActionDescriptor> actions)
+    {
+        return WriteBundle(ResolveCacheDirectory(), staging =>
+        {
+            string originalText = File.ReadAllText(originalPath);
+            var localization = BuildLocalization(actions);
+            var configurations = SteamInputConfigurationProvider.PrepareConfigurations(
+                originalPath, originalText, staging, actions, localization);
+            if (configurations.Count == 0)
+            {
+                ModLogger.Warn("未找到可用的 Steam 手柄布局，本次启动跳过 JML 动作清单安装。");
+                return null;
+            }
+
+            return SteamInputManifestMerger.Merge(originalText, actions, localization, configurations);
+        });
+    }
+
+    internal static string WithExternalActions(string jmlManifestPath, SteamInputManifestDelta delta)
+    {
+        if (delta.Buttons.Count == 0 && delta.Localization.Count == 0)
+        {
+            return jmlManifestPath;
+        }
+
+        string text = File.ReadAllText(jmlManifestPath);
+        var configurations = SteamInputManifestMerger.GetBundledConfigurations(text)
+            ?? throw new InvalidDataException("JML 基础清单缺少手柄布局。");
+        string cacheDirectory = Directory.GetParent(Path.GetDirectoryName(jmlManifestPath)!)!.FullName;
+        return WriteBundle(cacheDirectory, staging =>
+        {
+            SteamInputConfigurationProvider.CopyBundledLayouts(jmlManifestPath, staging, configurations,
+                layout => SteamInputManifestMerger.MergeControllerConfiguration(layout, delta));
+            return SteamInputManifestMerger.Merge(text, delta, configurations);
+        })!;
+    }
+
+    private static string? WriteBundle(string cacheDirectory, Func<string, string?> prepare)
+    {
+        string staging = Path.Combine(cacheDirectory, $".tmp-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(staging);
+        try
+        {
+            string? manifest = prepare(staging);
+            if (manifest == null)
+            {
+                return null;
+            }
+
+            string manifestPath = Path.Combine(staging, GeneratedManifestFileName);
+            using (var writer = new StreamWriter(new FileStream(manifestPath, FileMode.CreateNew, FileAccess.Write)))
+            {
+                writer.Write(manifest.ReplaceLineEndings("\r\n"));
+            }
+
+            // Steam 可能仍在使用上一次的清单。整套文件就绪后再发布，同一套内容可跨启动复用。
+            string hash = GetBundleHash(staging);
+            for (int index = 0; ; index++)
+            {
+                string destination = Path.Combine(cacheDirectory, index == 0 ? hash : $"{hash}-{index}");
+                try
+                {
+                    Directory.Move(staging, destination);
+                }
+                catch (IOException) when (Directory.Exists(destination))
+                {
+                    // 上次启动可能生成过相同的文件；若缓存已损坏，则换一个目录发布。
+                    if (GetBundleHash(destination) != hash)
+                    {
+                        continue;
+                    }
+                }
+
+                return Path.Combine(destination, GeneratedManifestFileName);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(staging))
+            {
+                Directory.Delete(staging, recursive: true);
+            }
+        }
+    }
+
+    private static string GetBundleHash(string directory)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (string path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            hash.AppendData(Encoding.UTF8.GetBytes(Path.GetRelativePath(directory, path)));
+            hash.AppendData([0]);
+            using var file = File.OpenRead(path);
+            hash.AppendData(SHA256.HashData(file));
+        }
+
+        return Convert.ToHexString(hash.GetHashAndReset());
     }
 
     private static IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> BuildLocalization(
@@ -170,7 +242,7 @@ internal static class JmcSteamInputManifestInstaller
         return result;
     }
 
-    private static bool TryFindOriginalManifest(out string path)
+    internal static bool TryFindOriginalManifest(out string path)
     {
         foreach (string root in EnumerateSearchRoots())
         {
@@ -219,7 +291,7 @@ internal static class JmcSteamInputManifestInstaller
         }
     }
 
-    private static string ResolveGeneratedManifestPath()
+    private static string ResolveCacheDirectory()
     {
         string userDataDir = OS.GetUserDataDir();
         if (string.IsNullOrWhiteSpace(userDataDir))
@@ -229,7 +301,7 @@ internal static class JmcSteamInputManifestInstaller
                 "SlayTheSpire2");
         }
 
-        return Path.Combine(userDataDir, "mods", "JmcModLib", "steam_input", GeneratedManifestFileName);
+        return Path.GetFullPath(Path.Combine(userDataDir, "mods", "JmcModLib", "steam_input"));
     }
 
     private static void OnActionsChanged()

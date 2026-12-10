@@ -1026,18 +1026,20 @@ public readonly record struct HotkeyOptions(
 flowchart TD
     A[配置项使用 UIKeybind AllowController=true] --> B[JmcInputActionRegistry.RegisterConfigEntry]
     B --> C[热键 handler 绑定 hotkeyKey 与 entryKey/sourceMember]
-    C --> D[ActionsChanged]
-    D --> E[SteamInputManifestInstaller / Patches]
-    E --> F[读取原始 Steam Input manifest]
-    F --> G[SteamInputManifestMerger 合并 JML actions]
-    G --> H[生成/安装合并 manifest]
-    H --> I[SteamInputBackend 初始化 action handles]
-    I --> J[每帧轮询 digital action]
-    J --> K[转换成 JmcKeyBinding controller press/release]
-    K --> L[JmcHotkeyManager.HandleInput]
+    C --> D[所有本地和工坊 MOD 初始化完毕]
+    D --> E[收集动作并合并到原版清单及布局副本]
+    E --> F[完整生成后将清单路径交给 Steam]
+    F --> G[SteamInputBackend 获取动作句柄]
+    G --> H[轮询动作状态并调用 JmcHotkeyManager.HandleInputAction]
 ```
 
-Steam Input 相关类型大多是 internal，公共 API 主要通过 `UIKeybind(allowController: true)`、`JmcKeyBinding.Controller` 与 `UIHotkey.AllowController` 间接暴露。子 MOD 不应直接依赖内部 installer/merger。
+动作 ID 由 MOD ID 与配置存储键生成。保留这两个标识，玩家原先为该动作设置的绑定就能继续使用。JML 在自己的用户缓存目录生成清单和布局，原始布局只读。Steam 尚未提供的动作句柄会在后续帧重试。
+
+JML 1.10.2 会观察当前游戏进程通过 Steamworks.NET 提交的动作清单。两个库可以分别注册、轮询自己的动作。若第三方清单只追加了 `actions/Controls/Button` 项和本地化文本，JML 会将它们按原 ID 合入自己的清单与布局副本。缺少的相对布局文件仅在确认引用与原版一致时从游戏目录读取。
+
+外部清单删除或更改原动作、修改实体键位布局或存在同名不同值时，JML 保留外部库的原始提交。Steam 成功接受该清单后，JML 暂停自己的 Steam 动作。Steam 拒绝提交时保留上一次成功状态。兼容范围限于 JML 开始观察后实际发生的托管提交；其他库可以沿用各自的注册接口。
+
+子 MOD 通过 `UIKeybind(allowController: true)`、`JmcKeyBinding.Controller` 与 `UIHotkey.AllowController` 使用手柄动作。
 
 ---
 

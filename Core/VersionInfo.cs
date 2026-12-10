@@ -7,7 +7,7 @@ public static class VersionInfo
 {
     public const string Name = "JmcModLib";
     /// <summary>当前发布版本号，用于日志标识与版本信息展示。</summary>
-    public const string Version = "1.10.0";
+    public const string Version = "1.10.2";
 
     public static string Tag => $"[{Name} v{Version}]";
 

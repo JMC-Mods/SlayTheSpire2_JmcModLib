@@ -13,17 +13,25 @@ internal static partial class SteamInputConfigurationProvider
     private const uint Sts2AppId = 2868840;
     private const string ConfigSetPrefix = "configset_";
     private const string VdfExtension = ".vdf";
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
-    public static IReadOnlyList<SteamInputConfigurationEntry> PrepareConfigurations(
+    internal static IReadOnlyList<SteamInputConfigurationEntry> PrepareConfigurations(
+        string originalManifestPath,
+        string originalText,
         string outputDirectory,
         IReadOnlyList<JmcInputActionDescriptor> actions,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> localization)
     {
-        ArgumentNullException.ThrowIfNull(outputDirectory);
-        ArgumentNullException.ThrowIfNull(actions);
-        ArgumentNullException.ThrowIfNull(localization);
+        string MergeLayout(string sourceText) =>
+            SteamInputManifestMerger.MergeControllerConfiguration(sourceText, actions, localization);
 
         Directory.CreateDirectory(outputDirectory);
+        if (SteamInputManifestMerger.GetBundledConfigurations(originalText) is { } bundled)
+        {
+            CopyBundledLayouts(originalManifestPath, outputDirectory, bundled, MergeLayout);
+            return bundled;
+        }
+
         string accountId = SteamUser.GetSteamID().GetAccountID().m_AccountID.ToString(CultureInfo.InvariantCulture);
         string[] appConfigIds = ResolveAppConfigIds();
         var entries = new List<SteamInputConfigurationEntry>();
@@ -47,7 +55,7 @@ internal static partial class SteamInputConfigurationProvider
             {
                 string fileName = Path.GetFileNameWithoutExtension(configSetPath);
                 string controllerType = fileName[ConfigSetPrefix.Length..];
-                if (!usedControllerTypes.Add(controllerType))
+                if (usedControllerTypes.Contains(controllerType))
                 {
                     continue;
                 }
@@ -58,27 +66,109 @@ internal static partial class SteamInputConfigurationProvider
                 }
 
                 string outputFileName = $"{controllerType}{VdfExtension}";
-                string outputPath = Path.Combine(outputDirectory, outputFileName);
-                try
-                {
-                    string sourceText = File.ReadAllText(sourcePath, Encoding.UTF8);
-                    string mergedText = SteamInputManifestMerger.MergeControllerConfiguration(sourceText, actions, localization);
-                    File.WriteAllText(
-                        outputPath,
-                        mergedText.ReplaceLineEndings("\r\n"),
-                        new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                    entries.Add(new SteamInputConfigurationEntry(controllerType, outputFileName));
-                    ModLogger.Debug($"JML Steam Input 使用当前 Steam 布局：{controllerType} => {sourcePath}");
-                }
-                catch (Exception ex)
-                {
-                    ModLogger.Warn($"复制 JML Steam Input 手柄布局失败：{sourcePath}。{ex.Message}");
-                    _ = usedControllerTypes.Remove(controllerType);
-                }
+                WriteMergedLayout(sourcePath, Path.Combine(outputDirectory, outputFileName), MergeLayout);
+                usedControllerTypes.Add(controllerType);
+                entries.Add(new SteamInputConfigurationEntry(controllerType, outputFileName));
+                ModLogger.Debug($"JML Steam Input 使用当前 Steam 布局：{controllerType} => {sourcePath}");
             }
         }
 
         return entries;
+    }
+
+    internal static void CopyBundledLayouts(
+        string sourceManifestPath,
+        string outputDirectory,
+        IReadOnlyList<SteamInputConfigurationEntry> configurations,
+        Func<string, string> mergeLayoutText)
+    {
+        string sourceDirectory = Path.GetDirectoryName(Path.GetFullPath(sourceManifestPath))!;
+        foreach (string relativePath in EnumerateLayoutPaths(sourceDirectory, configurations))
+        {
+            WriteMergedLayout(Path.Combine(sourceDirectory, relativePath), Path.Combine(outputDirectory, relativePath), mergeLayoutText);
+        }
+    }
+
+    // 调用方已确认两个清单声明的布局等价。单独核对实际文件，保留第三方对实体按键的修改。
+    internal static void VerifyExternalLayouts(
+        string originalManifestPath,
+        string externalManifestPath,
+        IReadOnlyList<SteamInputConfigurationEntry>? bundledConfigurations,
+        SteamInputManifestDelta delta)
+    {
+        if (bundledConfigurations == null)
+        {
+            return;
+        }
+
+        string sourceDirectory = Path.GetDirectoryName(Path.GetFullPath(originalManifestPath))!;
+        string externalDirectory = Path.GetDirectoryName(Path.GetFullPath(externalManifestPath))!;
+        foreach (string relativePath in EnumerateLayoutPaths(sourceDirectory, bundledConfigurations))
+        {
+            byte[] original = File.ReadAllBytes(Path.Combine(sourceDirectory, relativePath));
+            byte[] external;
+            try
+            {
+                external = File.ReadAllBytes(Path.Combine(externalDirectory, relativePath));
+            }
+            catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // 有些提交只移动了清单，此时可以使用已确认存在的游戏原版布局。
+                continue;
+            }
+
+            if (original.AsSpan().SequenceEqual(external))
+            {
+                continue;
+            }
+
+            string originalText = DecodeLayout(original);
+            string externalText = DecodeLayout(external);
+            if (!SteamInputManifestMerger.HaveSameFields(originalText, externalText)
+                && !SteamInputManifestMerger.HaveSameFields(
+                    SteamInputManifestMerger.MergeControllerConfiguration(originalText, delta), externalText))
+            {
+                throw new InvalidDataException($"第三方 Steam Input 清单使用独立的手柄布局：{relativePath}");
+            }
+        }
+    }
+
+    private static string DecodeLayout(ReadOnlySpan<byte> bytes)
+    {
+        ReadOnlySpan<byte> preamble = Encoding.UTF8.Preamble;
+        return StrictUtf8.GetString(bytes.StartsWith(preamble) ? bytes[preamble.Length..] : bytes);
+    }
+
+    private static void WriteMergedLayout(string sourcePath, string outputPath, Func<string, string> mergeLayoutText)
+    {
+        string sourceText = File.ReadAllText(sourcePath, Encoding.UTF8);
+        string mergedText = mergeLayoutText(sourceText);
+        Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+        using var file = new FileStream(outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var writer = new StreamWriter(file, new UTF8Encoding(false));
+        writer.Write(mergedText.ReplaceLineEndings("\r\n"));
+    }
+
+    private static IEnumerable<string> EnumerateLayoutPaths(string sourceDirectory, IReadOnlyList<SteamInputConfigurationEntry> configurations)
+    {
+        return configurations.Select(entry => GetRelativeLayoutPath(sourceDirectory, entry.Path))
+            .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    }
+
+    private static string GetRelativeLayoutPath(string directory, string reference)
+    {
+        string path = reference.Replace('\\', '/');
+        if (Path.IsPathRooted(path) || path.StartsWith('/') || path.Contains(':'))
+        {
+            throw new InvalidDataException($"Steam Input 布局路径必须相对于清单：{reference}");
+        }
+
+        string relativePath = Path.GetRelativePath(directory, Path.GetFullPath(path, directory));
+        if (relativePath == ".." || relativePath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException($"Steam Input 布局路径超出清单目录：{reference}");
+        }
+        return relativePath;
     }
 
     private static string[] ResolveAppConfigIds()
