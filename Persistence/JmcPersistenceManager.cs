@@ -75,7 +75,7 @@ public static class JmcPersistenceManager
         AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
         TryUnsubscribeProfileChanged();
 
-        foreach (Assembly assembly in Entries.Keys.ToArray())
+        foreach (Assembly assembly in Entries.Keys)
         {
             UnregisterAssembly(assembly, flushBeforeRemove: false);
         }
@@ -126,7 +126,7 @@ public static class JmcPersistenceManager
     /// </summary>
     public static void FlushAll()
     {
-        foreach (Assembly assembly in Entries.Keys.ToArray())
+        foreach (Assembly assembly in Entries.Keys)
         {
             try
             {
@@ -185,7 +185,7 @@ public static class JmcPersistenceManager
 
     internal static void ReloadProfileData()
     {
-        foreach (Assembly assembly in Entries.Keys.ToArray())
+        foreach (Assembly assembly in Entries.Keys)
         {
             LoadAssemblyScope(assembly, PersistenceScope.Profile);
         }
@@ -193,7 +193,7 @@ public static class JmcPersistenceManager
 
     internal static void FlushProfileData()
     {
-        foreach (Assembly assembly in Entries.Keys.ToArray())
+        foreach (Assembly assembly in Entries.Keys)
         {
             FlushAssembly(assembly, PersistenceScope.Profile);
         }
@@ -201,7 +201,7 @@ public static class JmcPersistenceManager
 
     internal static void LoadClientRunEntries()
     {
-        foreach (Assembly assembly in Entries.Keys.ToArray())
+        foreach (Assembly assembly in Entries.Keys)
         {
             LoadAssemblyScope(assembly, PersistenceScope.ClientRun);
         }
@@ -209,7 +209,7 @@ public static class JmcPersistenceManager
 
     internal static void FlushClientRunEntries()
     {
-        foreach (Assembly assembly in Entries.Keys.ToArray())
+        foreach (Assembly assembly in Entries.Keys)
         {
             FlushAssembly(assembly, PersistenceScope.ClientRun);
         }
@@ -217,7 +217,7 @@ public static class JmcPersistenceManager
 
     internal static void DeleteClientRunData(RunIdentity identity)
     {
-        foreach (Assembly assembly in Entries.Keys.ToArray())
+        foreach (Assembly assembly in Entries.Keys)
         {
             if (!PersistencePathProvider.TryGetClientRunFilePath(assembly, identity, out string filePath))
             {
